@@ -17,6 +17,7 @@ let logger: Logger = Logger(subsystem: "SkipLiveActivities", category: "Tests")
         #expect(content.timer == nil)
         #expect(content.stages.isEmpty)
         #expect(content.deepLink == nil)
+        #expect(content.values.isEmpty)
     }
 
     #if !SKIP // Codable is iOS/macOS only, see LiveActivityTypes.swift
@@ -42,6 +43,23 @@ let logger: Logger = Logger(subsystem: "SkipLiveActivities", category: "Tests")
         #expect(decoded.stages.count == 2)
         #expect(decoded.stages[1].title == "Main set")
         #expect(decoded.deepLink?.absoluteString == "club://workout/42")
+        #expect(decoded.values.isEmpty)
+    }
+
+    @Test func testContentValuesRoundTrip() throws {
+        let content = LiveActivityContent(title: "Row", values: ["coach": "Anna", "logo": "club-logo"])
+        let decoded = try JSONDecoder().decode(LiveActivityContent.self, from: try JSONEncoder().encode(content))
+        #expect(decoded.values == ["coach": "Anna", "logo": "club-logo"])
+    }
+
+    @Test func testContentWithoutValuesKeyDecodes() throws {
+        // payloads encoded before `values` existed, for example a backend's push content-state
+        let json = #"{"title":"Spinning","stages":[]}"#
+        let decoded = try JSONDecoder().decode(LiveActivityContent.self, from: Data(json.utf8))
+        #expect(decoded.title == "Spinning")
+        #expect(decoded.values.isEmpty)
+        let minimal = try JSONDecoder().decode(LiveActivityContent.self, from: Data(#"{"title":"T"}"#.utf8))
+        #expect(minimal.stages.isEmpty)
     }
     #endif
 
@@ -113,6 +131,14 @@ let logger: Logger = Logger(subsystem: "SkipLiveActivities", category: "Tests")
         #expect(command?.staleDate == nil)
     }
 
+    @Test func testRemoteMessageCarriesValues() throws {
+        let command = LiveActivityRemoteCommand.parse([
+            "type": "live_activity", "id": "a", "title": "T",
+            "values.coach": "Anna", "values.logo": "club-logo", "values.": "ignored", "coach": "not a value"
+        ])
+        #expect(command?.content?.values == ["coach": "Anna", "logo": "club-logo"])
+    }
+
     @Test func testRemoteEmptyValuesBecomeNil() throws {
         let command = LiveActivityRemoteCommand.parse([
             "type": "live_activity", "action": "show", "id": "a", "title": "T",
@@ -145,5 +171,88 @@ let logger: Logger = Logger(subsystem: "SkipLiveActivities", category: "Tests")
         // ending an activity that is not running is a no-op but the message is still ours
         let ours = await LiveActivityManager.shared.handleRemoteMessage(["type": "live_activity", "action": "end", "id": "does-not-exist"])
         #expect(ours == true)
+    }
+
+    // MARK: - Android presentation
+
+    @Test func testTemplatePresentationMapsContent() throws {
+        let start = Date(timeIntervalSince1970: 1000)
+        let content = LiveActivityContent(
+            title: "Spinning", subtitle: "Studio 2", status: "12:00", symbol: "figure.indoor.cycle",
+            timer: LiveActivityTimer(start: start, end: start.addingTimeInterval(100)),
+            stages: [LiveActivityStage(title: "Warm-up", weight: 0.25), LiveActivityStage(title: "Main", weight: 0.75)],
+            deepLink: URL(string: "club://workout/1"))
+        let presentation = LiveActivityAndroidPresentation.template(for: content, at: start.addingTimeInterval(50))
+        #expect(presentation.title == "Spinning")
+        #expect(presentation.text == "Studio 2")
+        #expect(presentation.shortCriticalText == "12:00")
+        #expect(presentation.smallIcon == "figure.indoor.cycle")
+        #expect(presentation.progress == 0.5)
+        #expect(presentation.segments.count == 2)
+        #expect(presentation.segments[1].weight == 0.75)
+        #expect(presentation.timer?.countsDown == true)
+        #expect(presentation.deepLink?.absoluteString == "club://workout/1")
+        #expect(presentation.showsProgress)
+        #expect(!LiveActivityAndroidPresentation.template(for: LiveActivityContent(title: "Plain")).showsProgress)
+    }
+
+    @Test func testPresenterOverridesTemplate() throws {
+        let manager = LiveActivityManager.shared
+        let content = LiveActivityContent(title: "Row", values: ["coach": "Anna"])
+        #expect(manager.presentation(for: content).text == nil)
+        manager.androidPresenter = { content in
+            LiveActivityAndroidPresentation(title: content.title, text: content.values["coach"], bigText: "Long text")
+        }
+        let custom = manager.presentation(for: content)
+        manager.androidPresenter = nil
+        #expect(custom.title == "Row")
+        #expect(custom.text == "Anna")
+        #expect(custom.bigText == "Long text")
+        #expect(!custom.showsProgress)
+    }
+
+    @Test func testColorValidation() throws {
+        #expect(LiveActivityAndroidPresentation.isValidColor("#C5E03D"))
+        #expect(LiveActivityAndroidPresentation.isValidColor("#80c5e03d"))
+        #expect(!LiveActivityAndroidPresentation.isValidColor("C5E03D"))
+        #expect(!LiveActivityAndroidPresentation.isValidColor("#C5E03"))
+        #expect(!LiveActivityAndroidPresentation.isValidColor("#GGGGGG"))
+        #expect(!LiveActivityAndroidPresentation.isValidColor("red"))
+    }
+
+    // MARK: - Images
+
+    @Test func testImageKeyValidation() throws {
+        #expect(LiveActivityImages.isValidKey("club-logo_2.png"))
+        #expect(!LiveActivityImages.isValidKey(""))
+        #expect(!LiveActivityImages.isValidKey(".hidden"))
+        #expect(!LiveActivityImages.isValidKey("../escape"))
+        #expect(!LiveActivityImages.isValidKey("a/b"))
+        #expect(!LiveActivityImages.isValidKey("with space"))
+    }
+
+    @Test func testImageStoreRoundTrip() throws {
+        let images = LiveActivityImages.shared
+        let key = "test-image-\(Int(Date().timeIntervalSince1970))"
+        #expect(images.fileURL(forKey: key) == nil)
+        let bytes = "png".data(using: String.Encoding.utf8)!
+        try images.store(bytes, forKey: key)
+        let url = images.fileURL(forKey: key)
+        #expect(url != nil)
+        if let url = url {
+            #expect(try Data(contentsOf: url) == bytes)
+        }
+        images.removeImage(forKey: key)
+        #expect(images.fileURL(forKey: key) == nil)
+    }
+
+    @Test func testImageStoreRejectsInvalidKey() throws {
+        var threw = false
+        do {
+            try LiveActivityImages.shared.store("x".data(using: String.Encoding.utf8)!, forKey: "../escape")
+        } catch {
+            threw = true
+        }
+        #expect(threw)
     }
 }

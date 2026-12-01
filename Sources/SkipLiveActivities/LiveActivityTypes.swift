@@ -41,8 +41,12 @@ public struct LiveActivityStage: Hashable, Sendable {
 /// The platform-neutral description of what a Live Activity shows.
 ///
 /// The same content renders as an ActivityKit Live Activity on iOS and as a
-/// promoted ongoing notification on Android 16. The layout is a fixed template,
-/// so the look differs per platform but the information does not.
+/// promoted ongoing notification on Android 16.
+///
+/// The named fields drive the built-in template on both platforms. Apps that bring their own
+/// presentation put whatever else they need in `values` and read it back in their own iOS widget
+/// views and Android presenter (see `LiveActivityManager.androidPresenter`), so one content value,
+/// started locally or sent from a backend, drives both platforms.
 public struct LiveActivityContent: Hashable, Sendable {
     /// Main line.
     public var title: String
@@ -60,6 +64,11 @@ public struct LiveActivityContent: Hashable, Sendable {
     public var stages: [LiveActivityStage]
     /// Opened when the user taps the activity.
     public var deepLink: URL?
+    /// App-defined values for custom presentations. The built-in template ignores them.
+    ///
+    /// Keep it small: on iOS the whole content, including these values, must stay under ActivityKit's
+    /// 4 KB limit. Images do not go here; store them with `LiveActivityImages` and put the key here.
+    public var values: [String: String]
 
     public init(
         title: String,
@@ -69,7 +78,8 @@ public struct LiveActivityContent: Hashable, Sendable {
         progress: Double? = nil,
         timer: LiveActivityTimer? = nil,
         stages: [LiveActivityStage] = [],
-        deepLink: URL? = nil
+        deepLink: URL? = nil,
+        values: [String: String] = [:]
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -79,6 +89,7 @@ public struct LiveActivityContent: Hashable, Sendable {
         self.timer = timer
         self.stages = stages
         self.deepLink = deepLink
+        self.values = values
     }
 
     /// The progress to display at `date`: timer progress if there is a timer, otherwise the app-driven value.
@@ -95,7 +106,41 @@ public struct LiveActivityContent: Hashable, Sendable {
 // JNI peer). ActivityKit needs it on iOS, where the compiler synthesizes it from these extensions.
 extension LiveActivityTimer: Codable {}
 extension LiveActivityStage: Codable {}
-extension LiveActivityContent: Codable {}
+
+// Written by hand so that content encoded before `values` existed (for example a backend's push
+// payload) still decodes: a synthesized decoder would require the key.
+extension LiveActivityContent: Codable {
+    enum CodingKeys: String, CodingKey {
+        case title, subtitle, status, symbol, progress, timer, stages, deepLink, values
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            title: try container.decode(String.self, forKey: .title),
+            subtitle: try container.decodeIfPresent(String.self, forKey: .subtitle),
+            status: try container.decodeIfPresent(String.self, forKey: .status),
+            symbol: try container.decodeIfPresent(String.self, forKey: .symbol),
+            progress: try container.decodeIfPresent(Double.self, forKey: .progress),
+            timer: try container.decodeIfPresent(LiveActivityTimer.self, forKey: .timer),
+            stages: try container.decodeIfPresent([LiveActivityStage].self, forKey: .stages) ?? [],
+            deepLink: try container.decodeIfPresent(URL.self, forKey: .deepLink),
+            values: try container.decodeIfPresent([String: String].self, forKey: .values) ?? [:])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(title, forKey: .title)
+        try container.encodeIfPresent(subtitle, forKey: .subtitle)
+        try container.encodeIfPresent(status, forKey: .status)
+        try container.encodeIfPresent(symbol, forKey: .symbol)
+        try container.encodeIfPresent(progress, forKey: .progress)
+        try container.encodeIfPresent(timer, forKey: .timer)
+        try container.encode(stages, forKey: .stages)
+        try container.encodeIfPresent(deepLink, forKey: .deepLink)
+        if !values.isEmpty { try container.encode(values, forKey: .values) }
+    }
+}
 #endif
 
 /// Whether the app may show Live Activities.

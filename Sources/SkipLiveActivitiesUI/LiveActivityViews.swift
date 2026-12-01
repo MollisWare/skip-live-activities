@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 import WidgetKit
 import ActivityKit
 import SkipLiveActivities
@@ -46,10 +47,14 @@ public struct LiveActivityLockScreenView: View {
 
 /// Progress bar that the OS keeps running when the content has a timer.
 @available(iOS 16.2, *)
-struct LiveActivityProgressView: View {
+public struct LiveActivityProgressView: View {
     let content: LiveActivityContent
 
-    var body: some View {
+    public init(content: LiveActivityContent) {
+        self.content = content
+    }
+
+    public var body: some View {
         if let timer = content.timer {
             ProgressView(timerInterval: timer.start...max(timer.start, timer.end), countsDown: timer.countsDown) {
                 EmptyView()
@@ -92,7 +97,65 @@ struct LiveActivityStagesView: View {
     }
 }
 
+/// The parts of the built-in template, for apps that combine them with their own views.
+@available(iOS 16.2, *)
+public enum LiveActivityTemplate {
+    /// The template's Dynamic Island.
+    public static func dynamicIsland(_ context: ActivityViewContext<LiveActivityAttributes>) -> DynamicIsland {
+        DynamicIsland {
+            DynamicIslandExpandedRegion(.leading) {
+                Image(systemName: context.state.symbol ?? "bolt.fill").font(.title2)
+            }
+            DynamicIslandExpandedRegion(.trailing) {
+                if let timer = context.state.timer {
+                    Text(timerInterval: timer.start...max(timer.start, timer.end), countsDown: timer.countsDown)
+                        .monospacedDigit()
+                        .frame(maxWidth: 80)
+                } else if let status = context.state.status {
+                    Text(status)
+                }
+            }
+            DynamicIslandExpandedRegion(.center) {
+                Text(context.state.title).font(.headline)
+            }
+            DynamicIslandExpandedRegion(.bottom) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let subtitle = context.state.subtitle {
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    LiveActivityProgressView(content: context.state)
+                }
+            }
+        } compactLeading: {
+            Image(systemName: context.state.symbol ?? "bolt.fill")
+        } compactTrailing: {
+            if let status = context.state.status {
+                Text(status).font(.caption2)
+            } else if let timer = context.state.timer {
+                Text(timerInterval: timer.start...max(timer.start, timer.end), countsDown: timer.countsDown)
+                    .monospacedDigit()
+                    .frame(maxWidth: 44)
+            }
+        } minimal: {
+            Image(systemName: context.state.symbol ?? "bolt.fill")
+        }
+    }
+}
+
+extension LiveActivityImages {
+    /// The image stored under `key`, for use in widget views. `nil` when there is none.
+    ///
+    /// Set `appGroupIdentifier` in the extension as well, to the same App Group as the app.
+    public func image(forKey key: String) -> Image? {
+        guard let url = fileURL(forKey: key), let image = UIImage(contentsOfFile: url.path) else { return nil }
+        return Image(uiImage: image)
+    }
+}
+
 /// The ready-made widget for the extension: lock screen view plus Dynamic Island.
+///
+/// For your own design, declare an `ActivityConfiguration(for: LiveActivityAttributes.self)` in your
+/// extension instead and read `context.state` (including `values`) in your views. See the README.
 ///
 /// ```swift
 /// @main struct MyWidgets: WidgetBundle {
@@ -108,44 +171,8 @@ public struct SkipLiveActivityWidget: Widget {
             LiveActivityLockScreenView(content: context.state)
                 .widgetURL(context.state.deepLink)
         } dynamicIsland: { context in
-            DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: context.state.symbol ?? "bolt.fill").font(.title2)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if let timer = context.state.timer {
-                        Text(timerInterval: timer.start...max(timer.start, timer.end), countsDown: timer.countsDown)
-                            .monospacedDigit()
-                            .frame(maxWidth: 80)
-                    } else if let status = context.state.status {
-                        Text(status)
-                    }
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    Text(context.state.title).font(.headline)
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let subtitle = context.state.subtitle {
-                            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        LiveActivityProgressView(content: context.state)
-                    }
-                }
-            } compactLeading: {
-                Image(systemName: context.state.symbol ?? "bolt.fill")
-            } compactTrailing: {
-                if let status = context.state.status {
-                    Text(status).font(.caption2)
-                } else if let timer = context.state.timer {
-                    Text(timerInterval: timer.start...max(timer.start, timer.end), countsDown: timer.countsDown)
-                        .monospacedDigit()
-                        .frame(maxWidth: 44)
-                }
-            } minimal: {
-                Image(systemName: context.state.symbol ?? "bolt.fill")
-            }
-            .widgetURL(context.state.deepLink)
+            LiveActivityTemplate.dynamicIsland(context)
+                .widgetURL(context.state.deepLink)
         }
     }
 }

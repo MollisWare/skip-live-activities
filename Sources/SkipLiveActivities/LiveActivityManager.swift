@@ -14,6 +14,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -36,6 +38,33 @@ public final class LiveActivityManager {
     /// Requires the push notification entitlement. Set before calling `start`.
     public nonisolated(unsafe) var requestsPushTokens = false
     #endif
+
+    /// Builds the Android notification for a content value. `nil` (the default) uses
+    /// `LiveActivityAndroidPresentation.template(for:at:)`.
+    ///
+    /// Set it once at app launch, before any activity starts or a push message arrives, to give the
+    /// notification your own look from the same content your iOS widget renders:
+    ///
+    /// ```swift
+    /// LiveActivityManager.shared.androidPresenter = { content in
+    ///     LiveActivityAndroidPresentation(
+    ///         title: content.title,
+    ///         text: content.values["coach"],
+    ///         shortCriticalText: content.values["chip"],
+    ///         largeImage: content.values["logo"],
+    ///         timer: content.timer,
+    ///         progress: content.effectiveProgress())
+    /// }
+    /// ```
+    ///
+    /// It is called each time the notification is posted. iOS ignores it.
+    public var androidPresenter: ((LiveActivityContent) -> LiveActivityAndroidPresentation)? = nil
+
+    /// The Android presentation for `content`: the presenter's when one is set, otherwise the template.
+    func presentation(for content: LiveActivityContent) -> LiveActivityAndroidPresentation {
+        if let presenter = androidPresenter { return presenter(content) }
+        return LiveActivityAndroidPresentation.template(for: content)
+    }
 
     // MARK: - Capability and permission
 
@@ -375,9 +404,9 @@ public final class LiveActivityManager {
         return appIcon != 0 ? appIcon : android.R.drawable.ic_dialog_info
     }
 
-    private func contentIntent(_ content: LiveActivityContent) -> PendingIntent? {
+    private func contentIntent(_ deepLink: URL?) -> PendingIntent? {
         let intent: Intent?
-        if let link = content.deepLink {
+        if let link = deepLink {
             intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.absoluteString))
             intent?.setPackage(context.packageName)
         } else {
@@ -388,22 +417,36 @@ public final class LiveActivityManager {
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    /// The bitmap stored in `LiveActivityImages` under `key`, or `nil`.
+    private func storedBitmap(_ key: String?) -> Bitmap? {
+        guard let key = key, let url = LiveActivityImages.shared.fileURL(forKey: key) else { return nil }
+        return BitmapFactory.decodeFile(url.path)
+    }
+
+    private func colorInt(_ color: String?) -> Int? {
+        guard let color = color, LiveActivityAndroidPresentation.isValidColor(color) else { return nil }
+        return Color.parseColor(color)
+    }
+
     private func buildNotification(content: LiveActivityContent, staleDate: Date?, ongoing: Bool) -> Notification {
         ensureChannel()
+        let shown = self.presentation(for: content)
         let builder = Build.VERSION.SDK_INT >= 26 ? Notification.Builder(context, Self.channelID) : Notification.Builder(context)
-        builder.setSmallIcon(smallIcon(content.symbol))
-        builder.setContentTitle(content.title)
-        if let subtitle = content.subtitle { builder.setContentText(subtitle) }
+        builder.setSmallIcon(smallIcon(shown.smallIcon))
+        builder.setContentTitle(shown.title)
+        if let text = shown.text { builder.setContentText(text) }
+        if let subText = shown.subText { builder.setSubText(subText) }
+        if let largeIcon = storedBitmap(shown.largeImage) { builder.setLargeIcon(largeIcon) }
         builder.setOngoing(ongoing)
         builder.setOnlyAlertOnce(true)
         builder.setCategory(Notification.CATEGORY_PROGRESS)
-        if let intent = contentIntent(content) { builder.setContentIntent(intent) }
+        if let intent = contentIntent(shown.deepLink) { builder.setContentIntent(intent) }
         if let staleDate = staleDate {
             let ms = Int64(staleDate.timeIntervalSince1970 * 1000.0) - Int64(Date().timeIntervalSince1970 * 1000.0)
             if ms > 0 && Build.VERSION.SDK_INT >= 26 { builder.setTimeoutAfter(ms) }
         }
 
-        if let timer = content.timer {
+        if let timer = shown.timer {
             let when = timer.countsDown ? timer.end : timer.start
             builder.setWhen(Int64(when.timeIntervalSince1970 * 1000.0))
             builder.setShowWhen(true)
@@ -411,35 +454,54 @@ public final class LiveActivityManager {
             if Build.VERSION.SDK_INT >= 24 { builder.setChronometerCountDown(timer.countsDown) }
         }
 
-        let fraction = content.effectiveProgress()
         if Build.VERSION.SDK_INT >= 36 {
-            if let status = content.status { builder.setShortCriticalText(status) }
+            if let chip = shown.shortCriticalText { builder.setShortCriticalText(chip) }
             // setRequestPromotedOngoing(true) is API 36.1. Its documented effect is this extra
             // (Notification.EXTRA_REQUEST_PROMOTED_ONGOING), which compiles and is ignored on plain API 36.
             builder.getExtras().putBoolean("android.requestPromotedOngoing", true)
-            if let fraction = fraction {
-                builder.setStyle(progressStyle(content: content, fraction: fraction))
+            if shown.showsProgress {
+                builder.setStyle(progressStyle(shown))
+            } else if let bigText = shown.bigText {
+                builder.setStyle(Notification.BigTextStyle().bigText(bigText))
             }
-        } else if let fraction = fraction {
-            builder.setProgress(100, Int(fraction * 100.0), false)
+        } else {
+            if let fraction = shown.progress {
+                let clamped = min(1.0, max(0.0, fraction))
+                builder.setProgress(100, Int(clamped * 100.0), false)
+            }
+            if let bigText = shown.bigText {
+                builder.setStyle(Notification.BigTextStyle().bigText(bigText))
+            }
         }
         return builder.build()
     }
 
-    /// Stages become proportional segments; the tracker sits at `fraction` of the total length.
-    private func progressStyle(content: LiveActivityContent, fraction: Double) -> Notification.ProgressStyle {
+    /// Segments are drawn proportionally to their weights; the tracker and points sit at fractions of the total length.
+    private func progressStyle(_ presentation: LiveActivityAndroidPresentation) -> Notification.ProgressStyle {
         let style = Notification.ProgressStyle()
         var total = 0
-        if content.stages.isEmpty {
+        if presentation.segments.isEmpty {
             style.addProgressSegment(Notification.ProgressStyle.Segment(100))
             total = 100
         } else {
-            for stage in content.stages {
-                let length = max(1, Int(stage.weight * 100.0))
-                style.addProgressSegment(Notification.ProgressStyle.Segment(length))
+            for item in presentation.segments {
+                let length = max(1, Int(item.weight * 100.0))
+                let segment = Notification.ProgressStyle.Segment(length)
+                if let color = colorInt(item.color) { segment.setColor(color) }
+                style.addProgressSegment(segment)
                 total += length
             }
         }
+        for item in presentation.points {
+            let position = Int(Double(total) * min(1.0, max(0.0, item.position)))
+            let point = Notification.ProgressStyle.Point(position)
+            if let color = colorInt(item.color) { point.setColor(color) }
+            style.addProgressPoint(point)
+        }
+        if let tracker = storedBitmap(presentation.trackerImage) {
+            style.setProgressTrackerIcon(Icon.createWithBitmap(tracker))
+        }
+        let fraction = min(1.0, max(0.0, presentation.progress ?? 0.0))
         style.setProgress(Int(Double(total) * fraction))
         return style
     }

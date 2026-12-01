@@ -5,6 +5,8 @@ import Foundation
 struct LiveActivityRemoteCommand {
     /// The `type` value that marks a data message as a Live Activity message.
     static let messageType = "live_activity"
+    /// Data keys with this prefix become `LiveActivityContent.values`, without the prefix.
+    static let valuePrefix = "values."
 
     let id: String
     let isEnd: Bool
@@ -39,6 +41,13 @@ struct LiveActivityRemoteCommand {
             staleDate = Date(timeIntervalSince1970: stale / 1000.0)
         }
 
+        var values: [String: String] = [:]
+        for (key, value) in data {
+            if key.hasPrefix(valuePrefix) && key.count > valuePrefix.count {
+                values[String(key.dropFirst(valuePrefix.count))] = value
+            }
+        }
+
         let content = LiveActivityContent(
             title: title,
             subtitle: text(data["subtitle"]),
@@ -46,7 +55,8 @@ struct LiveActivityRemoteCommand {
             symbol: text(data["symbol"]),
             progress: double(data["progress"]),
             timer: timer,
-            deepLink: deepLink)
+            deepLink: deepLink,
+            values: values)
         return LiveActivityRemoteCommand(id: id, isEnd: false, content: content, staleDate: staleDate)
     }
 
