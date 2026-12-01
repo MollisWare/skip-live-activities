@@ -23,8 +23,17 @@ public struct LiveActivityLockScreenView: View {
                     if let subtitle = content.subtitle {
                         Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
                     }
+                    if let detail = content.detail {
+                        Text(detail).font(.subheadline)
+                    }
                 }
                 Spacer()
+                if let imagePath = content.imagePath, let image = UIImage(contentsOfFile: imagePath) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 32, height: 32)
+                }
                 if let timer = content.timer {
                     Text(timerInterval: timer.start...max(timer.start, timer.end), countsDown: timer.countsDown)
                         .monospacedDigit()

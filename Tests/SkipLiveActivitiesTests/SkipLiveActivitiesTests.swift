@@ -11,6 +11,8 @@ let logger: Logger = Logger(subsystem: "SkipLiveActivities", category: "Tests")
         let content = LiveActivityContent(title: "Workout")
         #expect(content.title == "Workout")
         #expect(content.subtitle == nil)
+        #expect(content.detail == nil)
+        #expect(content.imagePath == nil)
         #expect(content.status == nil)
         #expect(content.symbol == nil)
         #expect(content.progress == nil)
@@ -25,16 +27,20 @@ let logger: Logger = Logger(subsystem: "SkipLiveActivities", category: "Tests")
         let content = LiveActivityContent(
             title: "Spinning",
             subtitle: "Room 2",
+            detail: "Interval 3 of 6",
             status: "12:00",
             symbol: "figure.indoor.cycle",
             progress: 0.25,
             timer: LiveActivityTimer(start: start, end: start.addingTimeInterval(3600), countsDown: true),
+            imagePath: "/tmp/logo.png",
             stages: [LiveActivityStage(title: "Warm-up", weight: 0.2), LiveActivityStage(title: "Main set", weight: 0.8)],
             deepLink: URL(string: "club://workout/42"))
         let data = try JSONEncoder().encode(content)
         let decoded = try JSONDecoder().decode(LiveActivityContent.self, from: data)
         #expect(decoded.title == "Spinning")
         #expect(decoded.subtitle == "Room 2")
+        #expect(decoded.detail == "Interval 3 of 6")
+        #expect(decoded.imagePath == "/tmp/logo.png")
         #expect(decoded.status == "12:00")
         #expect(decoded.symbol == "figure.indoor.cycle")
         #expect(decoded.progress == 0.25)

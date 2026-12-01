@@ -14,6 +14,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -312,6 +313,10 @@ public final class LiveActivityManager {
         builder.setSmallIcon(smallIcon(content.symbol))
         builder.setContentTitle(content.title)
         if let subtitle = content.subtitle { builder.setContentText(subtitle) }
+        if let detail = content.detail { builder.setSubText(detail) }
+        if let imagePath = content.imagePath, let bitmap = BitmapFactory.decodeFile(imagePath) {
+            builder.setLargeIcon(bitmap)
+        }
         builder.setOngoing(ongoing)
         builder.setOnlyAlertOnce(true)
         builder.setCategory(Notification.CATEGORY_PROGRESS)

@@ -48,6 +48,8 @@ public struct LiveActivityContent: Hashable, Sendable {
     public var title: String
     /// Secondary line.
     public var subtitle: String?
+    /// An extra line for what is happening right now, such as the current step of a multi-step activity.
+    public var detail: String?
     /// Short chip text, about 7 characters (Dynamic Island, Android status chip).
     public var status: String?
     /// SF Symbol name. On Android it is mapped to a drawable by name, falling back to the app icon.
@@ -56,6 +58,10 @@ public struct LiveActivityContent: Hashable, Sendable {
     public var progress: Double?
     /// Time-based progress the OS keeps running on its own.
     public var timer: LiveActivityTimer?
+    /// Absolute path of an image file that the app wrote where the widget extension can read it (on iOS a
+    /// shared App Group container; on Android any app-readable file). The library only reads it: it never
+    /// downloads or caches images. A missing or unreadable file is ignored.
+    public var imagePath: String?
     /// Optional steps shown as progress segments.
     public var stages: [LiveActivityStage]
     /// Opened when the user taps the activity.
@@ -64,19 +70,23 @@ public struct LiveActivityContent: Hashable, Sendable {
     public init(
         title: String,
         subtitle: String? = nil,
+        detail: String? = nil,
         status: String? = nil,
         symbol: String? = nil,
         progress: Double? = nil,
         timer: LiveActivityTimer? = nil,
+        imagePath: String? = nil,
         stages: [LiveActivityStage] = [],
         deepLink: URL? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.detail = detail
         self.status = status
         self.symbol = symbol
         self.progress = progress
         self.timer = timer
+        self.imagePath = imagePath
         self.stages = stages
         self.deepLink = deepLink
     }
